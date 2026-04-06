@@ -17,6 +17,8 @@ from config import (
     PALETTE_CIRCLE_RADIUS, PALETTE_CIRCLE_GAP, PALETTE_X_OFFSET, PALETTE_Y_START,
     HUD_HEIGHT, HUD_BAR_WIDTH, HUD_BAR_HEIGHT,
     COLOR_LIST, TIMER_OPTIONS,
+    CURSOR_RADIUS, CURSOR_COLOR_POINT, CURSOR_COLOR_DRAW,
+    CURSOR_COLOR_ERASE, CURSOR_COLOR_IDLE,
 )
 
 
@@ -534,3 +536,86 @@ class UIRenderer:
         end_angle = start_angle + int(360 * progress)
         cv2.ellipse(screen, center, (radius, radius), 0,
                     start_angle, end_angle, UI_ACCENT_GLOW, 3)
+
+    # =================== CURSOR ===================
+
+    def draw_cursor(self, screen, pos, gesture_name, brush_size=10,
+                    draw_color=None):
+        """
+        Draw a visible cursor at the given screen position.
+        Different shapes depending on the current gesture.
+        """
+        if pos is None:
+            return
+
+        x, y = int(pos[0]), int(pos[1])
+        # Clamp to screen
+        x = max(0, min(screen.shape[1] - 1, x))
+        y = max(0, min(screen.shape[0] - 1, y))
+        r = CURSOR_RADIUS
+
+        if gesture_name == "DRAWING":
+            color = CURSOR_COLOR_DRAW
+            # Crosshair with brush size preview
+            br = max(4, brush_size // 2)
+            # Semi-transparent brush preview
+            overlay = screen.copy()
+            if draw_color is not None:
+                cv2.circle(overlay, (x, y), br, draw_color, -1)
+                cv2.addWeighted(overlay, 0.3, screen, 0.7, 0, screen)
+            # Crosshair lines
+            cv2.line(screen, (x - r, y), (x - 4, y), color, 2, cv2.LINE_AA)
+            cv2.line(screen, (x + 4, y), (x + r, y), color, 2, cv2.LINE_AA)
+            cv2.line(screen, (x, y - r), (x, y - 4), color, 2, cv2.LINE_AA)
+            cv2.line(screen, (x, y + 4), (x, y + r), color, 2, cv2.LINE_AA)
+            # Center dot
+            cv2.circle(screen, (x, y), 2, color, -1, cv2.LINE_AA)
+
+        elif gesture_name == "ERASING":
+            color = CURSOR_COLOR_ERASE
+            # X shape
+            s = r
+            cv2.line(screen, (x - s, y - s), (x + s, y + s), color, 2, cv2.LINE_AA)
+            cv2.line(screen, (x + s, y - s), (x - s, y + s), color, 2, cv2.LINE_AA)
+            # Circle around
+            cv2.circle(screen, (x, y), s + 4, color, 1, cv2.LINE_AA)
+
+        elif gesture_name == "POINTING":
+            color = CURSOR_COLOR_POINT
+            # Ring cursor with dot
+            cv2.circle(screen, (x, y), r, color, 2, cv2.LINE_AA)
+            cv2.circle(screen, (x, y), 3, color, -1, cv2.LINE_AA)
+            # Small directional tick at top
+            cv2.line(screen, (x, y - r), (x, y - r - 6), color, 2, cv2.LINE_AA)
+
+        else:  # IDLE or unknown
+            color = CURSOR_COLOR_IDLE
+            # Simple ring
+            cv2.circle(screen, (x, y), r - 2, color, 1, cv2.LINE_AA)
+            cv2.circle(screen, (x, y), 2, color, -1, cv2.LINE_AA)
+
+        # Gesture label near cursor
+        _put_text(screen, gesture_name, x + r + 6, y - 4, 0.35, color, 1)
+
+    def draw_cursor_trail(self, screen, trail_points, color=None):
+        """
+        Draw a fading motion trail from recent cursor positions.
+        Creates a smooth visual that shows the hand's movement direction.
+        """
+        if not trail_points or len(trail_points) < 2:
+            return
+
+        n = len(trail_points)
+        for i in range(1, n):
+            # Fade: older points are more transparent / thinner
+            alpha = i / n  # 0 → 1 (older → newer)
+            thickness = max(1, int(alpha * 3))
+            # Color fades from dim to bright
+            if color is None:
+                c = tuple(int(60 + alpha * 140) for _ in range(3))
+            else:
+                c = tuple(int(color[j] * alpha * 0.6) for j in range(3))
+
+            pt1 = (int(trail_points[i - 1][0]), int(trail_points[i - 1][1]))
+            pt2 = (int(trail_points[i][0]), int(trail_points[i][1]))
+            cv2.line(screen, pt1, pt2, c, thickness, cv2.LINE_AA)

@@ -133,8 +133,8 @@ class GameManager:
 
         # Check hover-dwell on buttons
         finger = self.tracker.get_fingertip(8) if hand_detected else None
+        gesture_name = self.gesture.get_gesture_name(self.tracker.smooth_landmarks) if hand_detected else "No Hand"
         if finger is not None:
-            # Scale finger pos from camera to screen coords
             finger = self._scale_finger(finger)
 
         for btn_id, rect in self.button_rects.items():
@@ -148,12 +148,16 @@ class GameManager:
                 elif btn_id == "how_to_play":
                     self._transition(GameState.HOW_TO_PLAY)
 
+        # Draw cursor + trail
+        self._draw_screen_cursor(screen, finger, gesture_name)
+
         return screen
 
     def _handle_how_to_play(self, camera_frame, hand_detected):
         screen, self.button_rects = self.ui.draw_how_to_play()
 
         finger = self.tracker.get_fingertip(8) if hand_detected else None
+        gesture_name = self.gesture.get_gesture_name(self.tracker.smooth_landmarks) if hand_detected else "No Hand"
         if finger is not None:
             finger = self._scale_finger(finger)
 
@@ -165,6 +169,7 @@ class GameManager:
                 self.sound.play("select")
                 self._transition(GameState.MENU)
 
+        self._draw_screen_cursor(screen, finger, gesture_name)
         return screen
 
     def _handle_gallery(self, camera_frame, hand_detected):
@@ -172,6 +177,7 @@ class GameManager:
         screen, self.button_rects = self.ui.draw_gallery(None, thumbnails)
 
         finger = self.tracker.get_fingertip(8) if hand_detected else None
+        gesture_name = self.gesture.get_gesture_name(self.tracker.smooth_landmarks) if hand_detected else "No Hand"
         if finger is not None:
             finger = self._scale_finger(finger)
 
@@ -188,12 +194,14 @@ class GameManager:
                     self._select_outline(name)
                     self._transition(GameState.TIMER_SELECT)
 
+        self._draw_screen_cursor(screen, finger, gesture_name)
         return screen
 
     def _handle_timer_select(self, camera_frame, hand_detected):
         screen, self.button_rects = self.ui.draw_timer_select()
 
         finger = self.tracker.get_fingertip(8) if hand_detected else None
+        gesture_name = self.gesture.get_gesture_name(self.tracker.smooth_landmarks) if hand_detected else "No Hand"
         if finger is not None:
             finger = self._scale_finger(finger)
 
@@ -207,6 +215,7 @@ class GameManager:
                 self.total_time = secs
                 self._start_countdown_for_player(self.player1)
 
+        self._draw_screen_cursor(screen, finger, gesture_name)
         return screen
 
     def _handle_countdown(self, camera_frame, hand_detected):
@@ -262,8 +271,8 @@ class GameManager:
         if engine is None:
             return self.ui.draw_countdown("ERROR")
 
-        # Process gestures
-        landmarks = self.tracker.pixel_landmarks
+        # Process gestures — use SMOOTHED landmarks for stability
+        landmarks = self.tracker.smooth_landmarks
         gesture_name = self.gesture.get_gesture_name(landmarks)
 
         is_pinch, _ = self.gesture.is_pinching(landmarks)
@@ -272,12 +281,19 @@ class GameManager:
         current_color = COLOR_LIST[self.current_color_index][1]
         current_color_name = COLOR_LIST[self.current_color_index][0]
 
+        # Dynamic brush size from finger count (2=small, 3=med, 4=large, 5=max)
+        if landmarks is not None:
+            self.brush_size = self.gesture.get_brush_size(landmarks)
+
+        # Track cursor position in screen coords for the playing screen
+        screen_cursor = None
+
         if is_pinch:
             if not self.was_drawing:
                 engine.start_stroke()
                 self.was_drawing = True
 
-            # Get draw position (midpoint of pinch)
+            # Get draw position (midpoint of pinch) — use smoothed
             draw_pos = self.gesture.get_pinch_midpoint(landmarks)
 
             # Scale from camera space to canvas space
@@ -288,6 +304,8 @@ class GameManager:
                 # Mirror X for natural drawing
                 sx = canvas_w - sx
                 engine.draw_at((sx, sy), current_color, self.brush_size)
+                # Scale cursor to screen coords
+                screen_cursor = (int(sx / canvas_w * 1280), int(sy / canvas_h * 720))
         elif is_fist:
             if self.was_drawing:
                 engine.end_stroke()
@@ -300,10 +318,15 @@ class GameManager:
                 sy = erase_pos[1] * canvas_h / CAMERA_HEIGHT
                 sx = canvas_w - sx
                 engine.erase_at((sx, sy), self.brush_size + 5)
+                screen_cursor = (int(sx / canvas_w * 1280), int(sy / canvas_h * 720))
         else:
             if self.was_drawing:
                 engine.end_stroke()
                 self.was_drawing = False
+            # Show cursor at index fingertip when idle/pointing
+            fingertip = self.tracker.get_fingertip(8)
+            if fingertip is not None:
+                screen_cursor = self._scale_finger(fingertip)
 
         # Get the display image
         display = engine.get_display_image()
@@ -315,9 +338,27 @@ class GameManager:
         if camera_frame is not None:
             cam_h, cam_w = 120, 160
             cam_small = cv2.resize(camera_frame, (cam_w, cam_h))
-            # Flip camera horizontally for mirror view
             cam_small = cv2.flip(cam_small, 1)
             screen[5:5 + cam_h, 1280 - cam_w - 5:1280 - 5] = cam_small
+
+        # Reference image preview (bottom-right corner)
+        if self.reference_img is not None:
+            ref_h, ref_w = 140, 187  # 4:3 aspect
+            ref_small = cv2.resize(self.reference_img, (ref_w, ref_h))
+            rx = 1280 - ref_w - 10
+            ry = 720 - ref_h - 30
+            # Semi-transparent background behind reference
+            overlay = screen.copy()
+            cv2.rectangle(overlay, (rx - 5, ry - 22), (rx + ref_w + 5, ry + ref_h + 5),
+                          (30, 30, 35), -1)
+            cv2.addWeighted(overlay, 0.75, screen, 0.25, 0, screen)
+            # Draw reference
+            screen[ry:ry + ref_h, rx:rx + ref_w] = ref_small
+            cv2.rectangle(screen, (rx - 1, ry - 1), (rx + ref_w + 1, ry + ref_h + 1),
+                          (255, 160, 40), 1)
+            # Label
+            cv2.putText(screen, "REFERENCE", (rx + 2, ry - 6),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.4, (180, 180, 180), 1, cv2.LINE_AA)
 
         # Draw palette
         self.ui.draw_color_palette(screen, self.current_color_index)
@@ -336,6 +377,10 @@ class GameManager:
             self.brush_size,
         )
 
+        # Draw cursor on the game screen
+        self.ui.draw_cursor(screen, screen_cursor, gesture_name,
+                            self.brush_size, current_color)
+
         return screen
 
     def _handle_switch(self, camera_frame, hand_detected):
@@ -344,8 +389,8 @@ class GameManager:
             p1_display, self.player1.name, self.player2.name
         )
 
-        # Check hover for continue button
         finger = self.tracker.get_fingertip(8) if hand_detected else None
+        gesture_name = self.gesture.get_gesture_name(self.tracker.smooth_landmarks) if hand_detected else "No Hand"
         if finger is not None:
             finger = self._scale_finger(finger)
 
@@ -357,6 +402,7 @@ class GameManager:
                 self.sound.play("select")
                 self._start_countdown_for_player(self.player2)
 
+        self._draw_screen_cursor(screen, finger, gesture_name)
         return screen
 
     def _handle_scoring(self, camera_frame, hand_detected):
@@ -380,6 +426,7 @@ class GameManager:
         )
 
         finger = self.tracker.get_fingertip(8) if hand_detected else None
+        gesture_name = self.gesture.get_gesture_name(self.tracker.smooth_landmarks) if hand_detected else "No Hand"
         if finger is not None:
             finger = self._scale_finger(finger)
 
@@ -391,6 +438,7 @@ class GameManager:
                 self.sound.play("select")
                 self._reset_game()
 
+        self._draw_screen_cursor(screen, finger, gesture_name)
         return screen
 
     # =================== HELPERS ===================
@@ -465,6 +513,19 @@ class GameManager:
         sx = int((1.0 - fx / CAMERA_WIDTH) * 1280)
         sy = int((fy / CAMERA_HEIGHT) * 720)
         return (sx, sy)
+
+    def _scale_trail(self):
+        """Scale cursor trail from camera coords to screen coords."""
+        raw_trail = self.tracker.get_cursor_trail()
+        return [self._scale_finger(p) for p in raw_trail if p is not None]
+
+    def _draw_screen_cursor(self, screen, finger_pos, gesture_name):
+        """Draw cursor and trail on any screen (menus, etc.)."""
+        # Draw trail
+        trail = self._scale_trail()
+        self.ui.draw_cursor_trail(screen, trail)
+        # Draw cursor
+        self.ui.draw_cursor(screen, finger_pos, gesture_name)
 
     def cleanup(self):
         """Release resources."""

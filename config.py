@@ -54,6 +54,15 @@ PINCH_THRESHOLD = 0.8           # Normalized distance for pinch detection
 HOVER_DWELL_TIME = 1.5          # Seconds to hover before selection
 FIST_THRESHOLD = 0.15           # All fingertips close to palm = fist
 
+# --- Cursor Smoothing ---
+SMOOTHING_FACTOR = 0.4          # EMA alpha (0=max smooth, 1=no smooth). 0.3-0.5 is sweet spot
+CURSOR_RADIUS = 14              # Base cursor circle radius
+CURSOR_TRAIL_LENGTH = 5         # Number of trail points for motion trail
+CURSOR_COLOR_POINT = (255, 200, 100)   # Cyan-ish for pointing
+CURSOR_COLOR_DRAW = (80, 220, 100)     # Green for drawing
+CURSOR_COLOR_ERASE = (80, 80, 240)     # Red for erasing
+CURSOR_COLOR_IDLE = (180, 180, 180)    # Gray for idle
+
 # --- MediaPipe ---
 MAX_HANDS = 1
 DETECTION_CONFIDENCE = 0.8

@@ -98,30 +98,60 @@ class GestureDetector:
 
         return index_extended and curled >= 2
 
-    def get_brush_size(self, landmarks):
+    def count_extended_fingers(self, landmarks):
         """
-        Calculate brush size based on distance between thumb and index.
-        Wider spread = bigger brush.
+        Count how many fingers are extended (up).
+        Returns 0-5 (thumb counts as 1).
         """
         if landmarks is None or len(landmarks) < 21:
-            return (MIN_BRUSH_SIZE + MAX_BRUSH_SIZE) // 2
+            return 0
 
-        thumb_tip = landmarks[4]
-        index_tip = landmarks[8]
-        thumb_base = landmarks[3]
-
-        ref_d = _distance(thumb_tip, thumb_base)
+        wrist = landmarks[0]
+        ref_d = _distance(wrist, landmarks[9])  # wrist to middle MCP
         if ref_d < 1:
+            return 0
+
+        count = 0
+
+        # Thumb: compare tip(4) to IP(3) distance from wrist
+        if _distance(landmarks[4], wrist) > _distance(landmarks[3], wrist) * 1.1:
+            count += 1
+
+        # Index(8), Middle(12), Ring(16), Pinky(20)
+        # Each finger: tip should be farther from wrist than its PIP joint
+        finger_tips = [8, 12, 16, 20]
+        finger_pips = [6, 10, 14, 18]
+        for tip_id, pip_id in zip(finger_tips, finger_pips):
+            if _distance(landmarks[tip_id], wrist) > _distance(landmarks[pip_id], wrist) * 1.15:
+                count += 1
+
+        return count
+
+    def get_brush_size(self, landmarks):
+        """
+        Calculate brush size based on number of extended fingers.
+        - 2 fingers (thumb + index pinch) = smallest brush
+        - 3 fingers (+ middle) = medium brush
+        - 4 fingers (+ ring) = large brush
+        - 5 fingers (all) = maximum brush
+        """
+        if landmarks is None or len(landmarks) < 21:
             return MIN_BRUSH_SIZE
 
-        d = _distance(thumb_tip, index_tip)
-        ratio = d / ref_d
+        finger_count = self.count_extended_fingers(landmarks)
 
-        # Map ratio 0.3–2.0 → MIN–MAX brush size
-        t = max(0.0, min(1.0, (ratio - 0.3) / 1.7))
-        size = int(MIN_BRUSH_SIZE + t * (MAX_BRUSH_SIZE - MIN_BRUSH_SIZE))
+        # Map finger count to brush size
+        # 0-2 fingers = MIN, 3 = mid-low, 4 = mid-high, 5 = MAX
+        size_map = {
+            0: MIN_BRUSH_SIZE,
+            1: MIN_BRUSH_SIZE,
+            2: MIN_BRUSH_SIZE,                                          # Pinch = small
+            3: MIN_BRUSH_SIZE + (MAX_BRUSH_SIZE - MIN_BRUSH_SIZE) // 3, # +middle = medium
+            4: MIN_BRUSH_SIZE + 2 * (MAX_BRUSH_SIZE - MIN_BRUSH_SIZE) // 3, # +ring = large
+            5: MAX_BRUSH_SIZE,                                          # All fingers = max
+        }
 
-        return size
+        return size_map.get(min(finger_count, 5), MIN_BRUSH_SIZE)
 
     def get_pinch_midpoint(self, landmarks):
         """Get the midpoint between thumb and index tip (draw position)."""
